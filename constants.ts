@@ -76,6 +76,6 @@ export const SCORE_RULES: ScoreRule[] = [
   { id: '12c', category: CategoryType.Editorship, subCategory: 'c', description: 'TR Dizin Editörlük', points: 1 },
 
   // 13. Diğer
-  { id: '13a', category: CategoryType.Other, subCategory: 'a', description: 'h-indeksi >= 5', points: 5 },
+  { id: '13a', category: CategoryType.Other, subCategory: 'a', description: 'h-indeksi ≥ 5', points: 5 },
   { id: '13b', category: CategoryType.Other, subCategory: 'b', description: 'Yurt dışı faaliyet (6 ay)', points: 5 },
 ];

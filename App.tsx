@@ -3,7 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { WorkEntry, CategoryType } from './types';
 import { SCORE_RULES } from './constants';
 import { calculatePointsForWork } from './utils';
-import { Plus, Trash2, Calculator, Info, CheckCircle2, AlertCircle, Award, Printer, Save, Layers } from 'lucide-react';
+import { Plus, Trash2, Calculator, Info, CheckCircle2, AlertCircle, Award, Printer, Save, Layers, UserCheck, Globe, FileText, MessageSquare, BookOpen, Quote, TrendingUp } from 'lucide-react';
 
 const App: React.FC = () => {
   const [works, setWorks] = useState<WorkEntry[]>(() => {
@@ -11,6 +11,11 @@ const App: React.FC = () => {
     return saved ? JSON.parse(saved) : [];
   });
   
+  const [isForeignOrDenklik, setIsForeignOrDenklik] = useState<boolean>(() => {
+    const saved = localStorage.getItem('docentlik_is_foreign');
+    return saved ? JSON.parse(saved) : false;
+  });
+
   const [selectedRuleId, setSelectedRuleId] = useState<string>(SCORE_RULES[0].id);
   const [title, setTitle] = useState('');
   const [authorCount, setAuthorCount] = useState(1);
@@ -21,6 +26,10 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('docentlik_works', JSON.stringify(works));
   }, [works]);
+
+  useEffect(() => {
+    localStorage.setItem('docentlik_is_foreign', JSON.stringify(isForeignOrDenklik));
+  }, [isForeignOrDenklik]);
 
   useEffect(() => {
     if (authorCount <= 1) {
@@ -83,39 +92,67 @@ const App: React.FC = () => {
     });
 
     let intlQ1Q3PostPhDPts = 0;
+    let hasMainAuthorQ1Q3PostPhD = false;
+    let nationalTRDizinPostPhDPts = 0;
+    let fallbackIntlPostPhDPts = 0; 
+    
+    let bookCDTotal = 0;
+    let bookCDPostPhD = 0;
+    let bookABTotal = 0;
+    let bookABPostPhD = 0;
 
     works.forEach(w => {
       const rule = SCORE_RULES.find(r => r.id === w.ruleId);
       if (!rule) return;
 
       const pts = w.calculatedPoints;
-      catPoints[rule.category].total += pts;
-      if (w.isPostPhD) {
-        catPoints[rule.category].postPhD += pts;
+      
+      if (rule.category === CategoryType.Book) {
+        if (w.ruleId === '4c' || w.ruleId === '4d') {
+          bookCDTotal += pts;
+          if (w.isPostPhD) bookCDPostPhD += pts;
+        } else {
+          bookABTotal += pts;
+          if (w.isPostPhD) bookABPostPhD += pts;
+        }
+      } else {
+        catPoints[rule.category].total += pts;
+        if (w.isPostPhD) {
+          catPoints[rule.category].postPhD += pts;
+        }
       }
 
-      if (w.isPostPhD && w.isMainAuthor && (w.ruleId === '1a_q1' || w.ruleId === '1a_q2' || w.ruleId === '1a_q3')) {
+      if (w.isPostPhD && (w.ruleId === '1a_q1' || w.ruleId === '1a_q2' || w.ruleId === '1a_q3')) {
         intlQ1Q3PostPhDPts += pts;
+        if (w.isMainAuthor) {
+          hasMainAuthorQ1Q3PostPhD = true;
+        }
+      }
+
+      if (w.isPostPhD && (w.ruleId.startsWith('1a') || w.ruleId === '1b' || w.ruleId === '1c')) {
+        fallbackIntlPostPhDPts += pts;
+      }
+
+      if (w.isPostPhD && w.ruleId === '2a') {
+        nationalTRDizinPostPhDPts += pts;
       }
     });
 
+    const cappedBookCDTotal = Math.min(bookCDTotal, 5);
+    const cappedBookCDPostPhD = Math.min(bookCDPostPhD, 5);
+    const finalBookTotal = Math.min(bookABTotal + cappedBookCDTotal, 20);
+    const finalBookPostPhD = Math.min(bookABPostPhD + cappedBookCDPostPhD, 20);
+    catPoints[CategoryType.Book] = { total: finalBookTotal, postPhD: finalBookPostPhD };
+
     const limitApply = (val: number, limit: number) => Math.min(val, limit);
 
-    // Güncel Mühendislik Limitleri
     const caps = {
       thesis: limitApply(catPoints[CategoryType.ThesisDerived].total, 20),
       citation: limitApply(catPoints[CategoryType.Citation].total, 10),
       meeting: limitApply(catPoints[CategoryType.Meeting].total, 10),
-      teaching: limitApply(catPoints[CategoryType.Teaching].total, 6), // Limit 4'ten 6'ya çıkarıldı
-      editorship: limitApply(catPoints[CategoryType.Editorship].total, 2)
-    };
-
-    const capsPostPhD = {
-      thesis: limitApply(catPoints[CategoryType.ThesisDerived].postPhD, 20),
-      citation: limitApply(catPoints[CategoryType.Citation].postPhD, 10),
-      meeting: limitApply(catPoints[CategoryType.Meeting].postPhD, 10),
-      teaching: limitApply(catPoints[CategoryType.Teaching].postPhD, 6),
-      editorship: limitApply(catPoints[CategoryType.Editorship].postPhD, 2)
+      teaching: limitApply(catPoints[CategoryType.Teaching].total, 6),
+      editorship: limitApply(catPoints[CategoryType.Editorship].total, 2),
+      book: catPoints[CategoryType.Book].total
     };
 
     let finalTotal = 0;
@@ -125,11 +162,12 @@ const App: React.FC = () => {
       let catTotal = catPoints[cat].total;
       let catPost = catPoints[cat].postPhD;
 
-      if (cat === CategoryType.ThesisDerived) { catTotal = caps.thesis; catPost = capsPostPhD.thesis; }
-      else if (cat === CategoryType.Citation) { catTotal = caps.citation; catPost = capsPostPhD.citation; }
-      else if (cat === CategoryType.Meeting) { catTotal = caps.meeting; catPost = capsPostPhD.meeting; }
-      else if (cat === CategoryType.Teaching) { catTotal = caps.teaching; catPost = capsPostPhD.teaching; }
-      else if (cat === CategoryType.Editorship) { catTotal = catTotal > 2 ? 2 : catTotal; catPost = catPost > 2 ? 2 : catPost; }
+      if (cat === CategoryType.ThesisDerived) { catTotal = caps.thesis; catPost = limitApply(catPost, 20); }
+      else if (cat === CategoryType.Citation) { catTotal = caps.citation; catPost = limitApply(catPost, 10); }
+      else if (cat === CategoryType.Meeting) { catTotal = caps.meeting; catPost = limitApply(catPost, 10); }
+      else if (cat === CategoryType.Teaching) { catTotal = caps.teaching; catPost = limitApply(catPost, 6); }
+      else if (cat === CategoryType.Editorship) { catTotal = limitApply(catTotal, 2); catPost = limitApply(catPost, 2); }
+      else if (cat === CategoryType.Book) { catTotal = caps.book; catPost = limitApply(catPost, 20); }
 
       finalTotal += catTotal;
       if (cat !== CategoryType.ThesisDerived) {
@@ -140,27 +178,43 @@ const App: React.FC = () => {
     const isMin5PostPhDCitationMet = catPoints[CategoryType.Citation].postPhD >= 5;
     const isMin5PostPhDMeetingMet = catPoints[CategoryType.Meeting].postPhD >= 5;
     const isMin2TeachingMet = catPoints[CategoryType.Teaching].total >= 2;
+    const isMin40IntlMet = intlQ1Q3PostPhDPts >= 40 && hasMainAuthorQ1Q3PostPhD;
+    
+    let isMin10NationalTRMet = nationalTRDizinPostPhDPts >= 10;
+    let usedFallback = false;
+    if (!isMin10NationalTRMet && isForeignOrDenklik) {
+      if (fallbackIntlPostPhDPts >= 20) {
+        isMin10NationalTRMet = true;
+        usedFallback = true;
+      }
+    }
 
     return {
       total: finalTotal,
       postPhD: finalPostPhD,
       isMin100: finalTotal >= 100,
       isMin90PostPhD: finalPostPhD >= 90,
-      isMin40Intl: intlQ1Q3PostPhDPts >= 40,
+      isMin40Intl: isMin40IntlMet,
+      isMin10NationalTRMet,
+      usedFallback,
+      hasMainAuthorQ1Q3PostPhD,
       isMin5PostPhDCitationMet,
       isMin5PostPhDMeetingMet,
       isMin2TeachingMet,
       postPhDCitationPoints: catPoints[CategoryType.Citation].postPhD,
       postPhDMeetingPoints: catPoints[CategoryType.Meeting].postPhD,
+      nationalTRDizinPostPhDPts,
       teachingTotalPoints: catPoints[CategoryType.Teaching].total,
       caps,
-      intlQ1Q3PostPhDPts
+      intlQ1Q3PostPhDPts,
+      bookCDRaw: bookCDTotal
     };
-  }, [works]);
+  }, [works, isForeignOrDenklik]);
 
   const allRequirementsMet = results.isMin100 && 
                              results.isMin90PostPhD && 
                              results.isMin40Intl && 
+                             results.isMin10NationalTRMet &&
                              results.isMin5PostPhDCitationMet && 
                              results.isMin5PostPhDMeetingMet &&
                              results.isMin2TeachingMet;
@@ -200,7 +254,22 @@ const App: React.FC = () => {
 
       <main className="max-w-6xl mx-auto px-4 mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-8 space-y-6 print:col-span-12">
-          {/* Form Section */}
+          
+          <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 print:hidden">
+             <label className="flex items-center gap-3 cursor-pointer">
+                <input 
+                  type="checkbox" 
+                  checked={isForeignOrDenklik}
+                  onChange={(e) => setIsForeignOrDenklik(e.target.checked)}
+                  className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500"
+                />
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-slate-400" />
+                  <span className="text-sm font-medium text-slate-700">Yabancı Uyruklu veya Yurtdışı Denklik Başvurusu</span>
+                </div>
+             </label>
+          </section>
+
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print:hidden">
             <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
               <Plus className="w-5 h-5 text-indigo-500" /> Yeni Faaliyet Ekle
@@ -292,7 +361,6 @@ const App: React.FC = () => {
             </div>
           </section>
 
-          {/* Activity List */}
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print:border-none print:shadow-none">
             <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center print:bg-white">
               <h2 className="font-bold text-slate-800">Faaliyet Listesi ({works.length})</h2>
@@ -342,19 +410,149 @@ const App: React.FC = () => {
           </section>
         </div>
 
-        {/* Requirements and Caps Column */}
         <div className="lg:col-span-4 space-y-6 print:col-span-12 print:mt-8">
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print:border-slate-200">
             <h2 className="text-lg font-bold mb-6 flex items-center gap-2">
               <Award className="w-5 h-5 text-amber-500" /> Şartlar Kontrolü
             </h2>
             <div className="space-y-5">
-              <RequirementItem label="Asgari Toplam Puan (>= 100)" current={results.total} target={100} met={results.isMin100} />
-              <RequirementItem label="Dr. Sonrası Puan (>= 90)" current={results.postPhD} target={90} met={results.isMin90PostPhD} info="3. Madde hariç toplam ve limitli puanlar" />
-              <RequirementItem label="Madde 1.a (Q1-Q3) Dr. Sonrası (>= 40)" current={results.intlQ1Q3PostPhDPts} target={40} met={results.isMin40Intl} info="Dr. sonrası başlıca yazar makaleleri" />
-              <RequirementItem label="Madde 5 (Atıf) Dr. Sonrası (>= 5)" current={results.postPhDCitationPoints} target={5} met={results.isMin5PostPhDCitationMet} info="Dr. sonrası yayınlara yapılan atıflar" />
-              <RequirementItem label="Madde 8 (Toplantı) Dr. Sonrası (>= 5)" current={results.postPhDMeetingPoints} target={5} met={results.isMin5PostPhDMeetingMet} info="Dr. sonrası yapılan bilimsel toplantılar" />
-              <RequirementItem label="Madde 9 (Eğitim) Asgari (>= 2)" current={results.teachingTotalPoints} target={2} met={results.isMin2TeachingMet} info="Eğitim-Öğretim faaliyetlerinden en az 2 puan" />
+              <RequirementItem label="Asgari Toplam Puan (≥ 100)" current={results.total} target={100} met={results.isMin100} />
+              
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Dr. Sonrası Puan (≥ 90)</span>
+                  {results.isMin90PostPhD ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin90PostPhD ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.postPhD / 90) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.postPhD.toFixed(1)} <span className="text-slate-300 font-normal">/ 90</span></span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <div className={`p-1 rounded ${results.isMin90PostPhD ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'}`}>
+                    <TrendingUp className="w-3 h-3" />
+                  </div>
+                  <span className={`text-[9px] font-bold ${results.isMin90PostPhD ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {results.isMin90PostPhD ? 'Dr. Sonrası 90 Puan Şartı Sağlandı' : 'Dr. sonrası en az 90 puan (Madde 3 hariç) gereklidir.'}
+                  </span>
+                </div>
+              </div>
+              
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Madde 1.a (Q1-Q3) Dr. Sonrası</span>
+                  {results.isMin40Intl ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin40Intl ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.intlQ1Q3PostPhDPts / 40) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.intlQ1Q3PostPhDPts.toFixed(1)} <span className="text-slate-300 font-normal">/ 40</span></span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <div className={`p-1 rounded ${results.hasMainAuthorQ1Q3PostPhD ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                    <UserCheck className="w-3 h-3" />
+                  </div>
+                  <span className={`text-[9px] font-bold ${results.hasMainAuthorQ1Q3PostPhD ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {results.hasMainAuthorQ1Q3PostPhD ? 'Başlıca Yazar Şartı Sağlandı' : 'En az bir adet Başlıca Yazar olmalı!'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Madde 2 (Ulusal Makale) Dr. Sonrası</span>
+                  {results.isMin10NationalTRMet ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin10NationalTRMet ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.nationalTRDizinPostPhDPts / 10) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.nationalTRDizinPostPhDPts.toFixed(1)} <span className="text-slate-300 font-normal">/ 10</span></span>
+                </div>
+                <div className="flex flex-col gap-1 mt-2">
+                   <div className="flex items-center gap-1.5">
+                    <div className={`p-1 rounded ${results.isMin10NationalTRMet ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'}`}>
+                      <FileText className="w-3 h-3" />
+                    </div>
+                    <span className={`text-[9px] font-bold ${results.isMin10NationalTRMet ? 'text-emerald-700' : 'text-slate-500'}`}>
+                      {results.isMin10NationalTRMet 
+                        ? (results.usedFallback ? 'Denklik Kapsamında Uluslararası Yayınla Sağlandı' : 'TR Dizin Yayın Şartı Sağlandı') 
+                        : 'Dr. sonrası en az 10 puanlık TR Dizin yayını gereklidir.'}
+                    </span>
+                   </div>
+                   {isForeignOrDenklik && !results.isMin10NationalTRMet && (
+                    <span className="text-[8px] text-indigo-600 pl-6 italic">
+                      * Yabancı/Denklik adayı iseniz Madde 1 (a,b,c) üzerinden telafi edilebilir (Ekstra 10 Puan).
+                    </span>
+                   )}
+                </div>
+              </div>
+
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Madde 5 (Atıf) Dr. Sonrası</span>
+                  {results.isMin5PostPhDCitationMet ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin5PostPhDCitationMet ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.postPhDCitationPoints / 5) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.postPhDCitationPoints.toFixed(1)} <span className="text-slate-300 font-normal">/ 5</span></span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <div className={`p-1 rounded ${results.isMin5PostPhDCitationMet ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'}`}>
+                    <Quote className="w-3 h-3" />
+                  </div>
+                  <span className={`text-[9px] font-bold ${results.isMin5PostPhDCitationMet ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {results.isMin5PostPhDCitationMet ? 'Dr. Sonrası Atıf Şartı Sağlandı' : 'Dr. sonrası en az 5 puanlık atıf gereklidir.'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Madde 8 (Toplantı) Dr. Sonrası</span>
+                  {results.isMin5PostPhDMeetingMet ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin5PostPhDMeetingMet ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.postPhDMeetingPoints / 5) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.postPhDMeetingPoints.toFixed(1)} <span className="text-slate-300 font-normal">/ 5</span></span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <div className={`p-1 rounded ${results.isMin5PostPhDMeetingMet ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'}`}>
+                    <MessageSquare className="w-3 h-3" />
+                  </div>
+                  <span className={`text-[9px] font-bold ${results.isMin5PostPhDMeetingMet ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {results.isMin5PostPhDMeetingMet ? 'Dr. Sonrası Toplantı/Bildiri Şartı Sağlandı' : 'Dr. sonrası en az 5 puanlık bildiri gereklidir.'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-b border-slate-50 pb-3">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Madde 9 (Eğitim-Öğretim) Asgari</span>
+                  {results.isMin2TeachingMet ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-slate-300" />}
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-700 ${results.isMin2TeachingMet ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (results.teachingTotalPoints / 2) * 100)}%` }}></div>
+                  </div>
+                  <span className="text-xs font-black text-slate-800 min-w-[55px] text-right">{results.teachingTotalPoints.toFixed(1)} <span className="text-slate-300 font-normal">/ 2</span></span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <div className={`p-1 rounded ${results.isMin2TeachingMet ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'}`}>
+                    <BookOpen className="w-3 h-3" />
+                  </div>
+                  <span className={`text-[9px] font-bold ${results.isMin2TeachingMet ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {results.isMin2TeachingMet ? 'Eğitim-Öğretim Şartı Sağlandı' : 'En az 2 puanlık eğitim faaliyeti gereklidir.'}
+                  </span>
+                </div>
+              </div>
+
             </div>
 
             <div className="mt-8 pt-6 border-t border-slate-100">
@@ -363,6 +561,8 @@ const App: React.FC = () => {
               </h3>
               <div className="space-y-4">
                 <RequirementItem label="Madde 3 (Tezden Yayın)" current={results.caps.thesis} target={20} met={results.caps.thesis > 0} isCapped />
+                <RequirementItem label="Madde 4 (Kitap) Toplam" current={results.caps.book} target={20} met={results.caps.book > 0} isCapped />
+                <RequirementItem label="Madde 4c/d (Kitap Bölüm)" current={results.bookCDRaw} target={5} met={results.bookCDRaw > 0} isCapped />
                 <RequirementItem label="Madde 5 (Atıf)" current={results.caps.citation} target={10} met={results.caps.citation > 0} isCapped />
                 <RequirementItem label="Madde 8 (Toplantı/Bildiri)" current={results.caps.meeting} target={10} met={results.caps.meeting > 0} isCapped />
                 <RequirementItem label="Madde 9 (Eğitim-Öğretim)" current={results.caps.teaching} target={6} met={results.caps.teaching > 0} isCapped />
@@ -378,8 +578,8 @@ const App: React.FC = () => {
              </div>
              <p className="opacity-90 text-sm mb-6 leading-relaxed">
                 {allRequirementsMet 
-                  ? "Tebrikler! Belirtilen asgari puan, zorunlu limitler ve Dr. sonrası/eğitim şartlarını sağlıyorsunuz. Bu raporu PDF olarak kaydedebilirsiniz." 
-                  : "Henüz tüm doçentlik başvuru kriterleri karşılanmamıştır. Eksik puanlarınızı, zorunlulukları veya kategori limitlerini kontrol ediniz."}
+                  ? "Tebrikler! Belirtilen asgari puan, zorunlu makale şartları (Madde 1.a ve 2.a) ve diğer tüm alt şartları sağlıyorsunuz." 
+                  : "Henüz tüm doçentlik başvuru kriterleri karşılanmamıştır. Lütfen kırmızı/turuncu renkli şartları kontrol ediniz."}
              </p>
              <div className="grid grid-cols-2 gap-3">
                 <div className="bg-white/10 p-3 rounded-xl backdrop-blur-sm border border-white/10 text-center">
@@ -396,7 +596,7 @@ const App: React.FC = () => {
       </main>
       <footer className="max-w-6xl mx-auto px-4 mt-8 pb-10 text-center print:hidden">
         <p className="text-xs text-slate-400 flex items-center justify-center gap-1">
-          <Info className="w-3 h-3" /> Atıf ve Toplantı kategorilerinden Dr. sonrası en az 5, Eğitimden en az 2 puan alınmalı.
+          <Info className="w-3 h-3" /> Akademik verileriniz yerel olarak (localStorage) saklanır.
         </p>
       </footer>
     </div>
@@ -421,3 +621,4 @@ const RequirementItem: React.FC<{ label: string, current: number, target: number
 );
 
 export default App;
+
